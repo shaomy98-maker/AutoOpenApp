@@ -2,6 +2,7 @@ package com.autoopenapp;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.AlarmManager;
 import android.app.AppOpsManager;
 import android.app.NotificationManager;
@@ -14,7 +15,10 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.os.Process;
 import android.provider.Settings;
+import android.text.TextUtils;
+import android.view.accessibility.AccessibilityManager;
 
+import java.util.List;
 import java.util.Locale;
 
 final class PermissionUtil {
@@ -142,6 +146,59 @@ final class PermissionUtil {
         return new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
     }
 
+    static boolean hasAccessibilityAccess(Context context) {
+        if (TargetCleanupAccessibilityService.isConnected()) {
+            return true;
+        }
+        AccessibilityManager manager =
+                (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
+        if (manager == null || !manager.isEnabled()) {
+            return false;
+        }
+        List<AccessibilityServiceInfo> services = manager.getEnabledAccessibilityServiceList(
+                AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+        );
+        if (services == null) {
+            return false;
+        }
+        String expectedPackage = context.getPackageName();
+        String expectedName = TargetCleanupAccessibilityService.class.getName();
+        for (AccessibilityServiceInfo service : services) {
+            if (service.getResolveInfo() == null || service.getResolveInfo().serviceInfo == null) {
+                continue;
+            }
+            android.content.pm.ServiceInfo info = service.getResolveInfo().serviceInfo;
+            String actualName = info.name == null ? "" : info.name;
+            if (actualName.startsWith(".")) {
+                actualName = info.packageName + actualName;
+            }
+            if (expectedPackage.equals(info.packageName) && expectedName.equals(actualName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean hasAccessibilityShortcutConfigured(Context context) {
+        String targets = Settings.Secure.getString(
+                context.getContentResolver(),
+                "accessibility_shortcut_target_service"
+        );
+        if (TextUtils.isEmpty(targets)) {
+            return false;
+        }
+        ComponentName expected = new ComponentName(
+                context,
+                TargetCleanupAccessibilityService.class
+        );
+        return targets.contains(expected.flattenToString())
+                || targets.contains(expected.flattenToShortString());
+    }
+
+    static Intent accessibilitySettingsIntent(Context context) {
+        return new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+    }
+
     static Intent oemAutoStartIntent(Context context) {
         String manufacturer = Build.MANUFACTURER == null
                 ? ""
@@ -204,7 +261,8 @@ final class PermissionUtil {
                 && isBatteryUnrestricted(context)
                 && hasNotifications(context)
                 && canFullScreen(context)
-                && hasUsageAccess(context);
+                && hasUsageAccess(context)
+                && hasAccessibilityAccess(context);
     }
 
     private static Uri packageUri(Context context) {

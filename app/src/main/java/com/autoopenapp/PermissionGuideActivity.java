@@ -176,6 +176,19 @@ public class PermissionGuideActivity extends Activity {
                     () -> launch(PermissionUtil.fullScreenIntent(this)));
         }
 
+        boolean accessibilityReady = PermissionUtil.hasAccessibilityAccess(this);
+        total++;
+        if (accessibilityReady) {
+            ready++;
+        }
+        String accessibilityDescription = !accessibilityReady
+                && PermissionUtil.hasAccessibilityShortcutConfigured(this)
+                ? "当前只是音量键快捷方式；请进入“已下载的服务”开启本服务"
+                : "进入“已下载的服务”开启；打开目标 1 分钟后自动结束运行";
+        addItem("无障碍自动操作", accessibilityDescription,
+                accessibilityReady, true,
+                () -> launch(PermissionUtil.accessibilitySettingsIntent(this)));
+
         addItem("厂商自启动 / 后台保护", "请手动允许自启动、后台运行并在最近任务中锁定本应用", false, true,
                 () -> launch(PermissionUtil.oemAutoStartIntent(this)), "去确认");
 

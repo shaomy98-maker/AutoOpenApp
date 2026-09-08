@@ -93,14 +93,16 @@ final class ScheduleStore {
     static synchronized boolean completeAfterSuccess(Context context, String completedTime) {
         ScheduleConfig current = load(context);
         ScheduleConfig updated = current.withRegeneratedFixedTime(completedTime)
-                .withoutDatedTime(completedTime);
+                .withoutDatedTime(completedTime)
+                .withoutOneShotTask(completedTime);
         boolean changed = !updated.datedTimes.equals(current.datedTimes)
-                || !updated.fixedTimes.equals(current.fixedTimes);
+                || !updated.fixedTimes.equals(current.fixedTimes)
+                || !updated.oneShotTasks.equals(current.oneShotTasks);
         if (!changed) {
             return false;
         }
         save(context, updated);
-        RunLog.i(context, "任务确认成功，已完成一次性/固定随机配对收尾 value=" + completedTime);
+        RunLog.i(context, "任务确认成功，已完成单次/指定日期/固定随机收尾 value=" + completedTime);
         return true;
     }
 
@@ -131,32 +133,10 @@ final class ScheduleStore {
         if (config.fixedTimes.isEmpty()) {
             return config;
         }
-        String morning = config.fixedTimes.get(0);
-        long successAt = LaunchTracker.successAt(context, morning);
         Calendar now = Calendar.getInstance();
-        if (successAt <= 0L) {
-            String latestMorningSuccess = LaunchTracker.latestMorningSuccessToday(context, now);
-            return latestMorningSuccess.isEmpty()
-                    ? config
-                    : config.withTodayEveningForCompletedMorningIfNeeded(
-                            latestMorningSuccess,
-                            now,
-                            new Random()
-                    );
+        if (LaunchTracker.hasGeneratedEveningSuccessToday(context, now)) {
+            return config;
         }
-        Calendar success = Calendar.getInstance();
-        success.setTimeInMillis(successAt);
-        if (success.get(Calendar.YEAR) != now.get(Calendar.YEAR)
-                || success.get(Calendar.DAY_OF_YEAR) != now.get(Calendar.DAY_OF_YEAR)) {
-            String latestMorningSuccess = LaunchTracker.latestMorningSuccessToday(context, now);
-            return latestMorningSuccess.isEmpty()
-                    ? config
-                    : config.withTodayEveningForCompletedMorningIfNeeded(
-                            latestMorningSuccess,
-                            now,
-                            new Random()
-                    );
-        }
-        return config.withTodayEveningForCompletedMorningIfNeeded(morning, now, new Random());
+        return config.withTodayEveningIfNeeded(now, new Random());
     }
 }

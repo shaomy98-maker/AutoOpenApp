@@ -19,14 +19,15 @@ final class ScheduleConfig {
     static final String EXTRA_ALARM_TIME = "alarm_time";
     static final String DEFAULT_PACKAGE_NAME = "com.ss.android.lark";
     static final String DEFAULT_ACTIVITY_NAME = ".main.app.MainActivity";
-    private static final int MINIMUM_FIXED_GAP_MINUTES = 9 * 60 + 30;
     private static final int MORNING_ALLOWED_START_MINUTES = 8 * 60 + 20;
     private static final int MORNING_START_MINUTES = 8 * 60 + 30;
     private static final int MORNING_END_MINUTES = 8 * 60 + 50;
     private static final int EVENING_ALLOWED_START_MINUTES = 18 * 60;
-    private static final int EVENING_OVERTIME_START_MINUTES = 21 * 60 + 30;
-    private static final int EVENING_NORMAL_END_MINUTES = 21 * 60 + 29;
     private static final int EVENING_END_MINUTES = 22 * 60;
+    private static final int MON_TUE_THU_EVENING_START_MINUTES = 20 * 60 + 30;
+    private static final int MON_TUE_THU_EVENING_END_MINUTES = 21 * 60;
+    private static final int WED_FRI_EVENING_START_MINUTES = 19 * 60 + 30;
+    private static final int WED_FRI_EVENING_END_MINUTES = 20 * 60 + 35;
 
     final boolean enabled;
     final String packageName;
@@ -36,6 +37,7 @@ final class ScheduleConfig {
     final ArrayList<String> fixedTimes;
     final ArrayList<String> times;
     final ArrayList<String> datedTimes;
+    final ArrayList<OneShotTask> oneShotTasks;
 
     ScheduleConfig(boolean enabled, String packageName, String activityName, String deepLink, boolean workdaysOnly, List<String> times) {
         this(enabled, packageName, activityName, deepLink, workdaysOnly, new ArrayList<String>(), times, new ArrayList<String>());
@@ -46,6 +48,13 @@ final class ScheduleConfig {
     }
 
     ScheduleConfig(boolean enabled, String packageName, String activityName, String deepLink, boolean workdaysOnly, List<String> fixedTimes, List<String> times, List<String> datedTimes) {
+        this(enabled, packageName, activityName, deepLink, workdaysOnly,
+                fixedTimes, times, datedTimes, new ArrayList<OneShotTask>());
+    }
+
+    ScheduleConfig(boolean enabled, String packageName, String activityName, String deepLink,
+                   boolean workdaysOnly, List<String> fixedTimes, List<String> times,
+                   List<String> datedTimes, List<OneShotTask> oneShotTasks) {
         this.enabled = enabled;
         String cleanPackage = clean(packageName);
         String cleanActivity = clean(activityName);
@@ -56,6 +65,7 @@ final class ScheduleConfig {
         this.fixedTimes = cleanTimes(fixedTimes);
         this.times = cleanTimes(times);
         this.datedTimes = cleanDateTimes(datedTimes);
+        this.oneShotTasks = cleanOneShotTasks(oneShotTasks);
     }
 
     static ScheduleConfig empty() {
@@ -63,7 +73,8 @@ final class ScheduleConfig {
     }
 
     boolean isRunnable() {
-        return enabled && !isEmpty(packageName) && (!allTimes().isEmpty() || !datedTimes.isEmpty());
+        return enabled && !isEmpty(packageName)
+                && (!allTimes().isEmpty() || !datedTimes.isEmpty() || !oneShotTasks.isEmpty());
     }
 
     ArrayList<String> allTimes() {
@@ -85,7 +96,24 @@ final class ScheduleConfig {
         if (generated.equals(fixedTimes)) {
             return this;
         }
-        return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly, generated, times, datedTimes);
+        return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly,
+                generated, times, datedTimes, oneShotTasks);
+    }
+
+    ScheduleConfig withTodayEveningIfNeeded(Calendar now, Random random) {
+        if (now == null || random == null || !isGeneratedWorkday(now)) {
+            return this;
+        }
+        String morning = firstFixedTimeInRange(
+                fixedTimes,
+                MORNING_START_MINUTES,
+                MORNING_END_MINUTES
+        );
+        int currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        if (isEmpty(morning) || currentMinutes > generatedEveningEndMinutes(now)) {
+            return this;
+        }
+        return withTodayEveningForCompletedMorningIfNeeded(morning, now, random);
     }
 
     ScheduleConfig withRegeneratedFixedTime(String completedTime) {
@@ -105,7 +133,8 @@ final class ScheduleConfig {
                         workdaysOnly,
                         singleFixedMorning(randomMorningTime(random, Collections.<String>emptyList())),
                         times,
-                        nextDatedTimes
+                        nextDatedTimes,
+                        oneShotTasks
                 );
             }
             return this;
@@ -117,11 +146,11 @@ final class ScheduleConfig {
     }
 
     ScheduleConfig withTodayEveningForCompletedMorningIfNeeded(String completedMorning, Calendar now, Random random) {
-        if (!isMorningFixedTime(completedMorning)) {
+        if (!isMorningFixedTime(completedMorning) || !isGeneratedWorkday(now)) {
             return this;
         }
         String datePrefix = formatDate(now);
-        String existing = existingValidTodayEvening(completedMorning, now, datePrefix);
+        String existing = existingValidTodayEvening(now, datePrefix);
         if (!isEmpty(existing)) {
             ArrayList<String> stableDatedTimes = new ArrayList<>();
             for (String dateTime : datedTimes) {
@@ -134,7 +163,8 @@ final class ScheduleConfig {
             if (stableDatedTimes.equals(datedTimes)) {
                 return this;
             }
-            return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly, fixedTimes, times, stableDatedTimes);
+            return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly,
+                    fixedTimes, times, stableDatedTimes, oneShotTasks);
         }
         ArrayList<String> nextDatedTimes = new ArrayList<>();
         for (String dateTime : datedTimes) {
@@ -142,12 +172,13 @@ final class ScheduleConfig {
                 nextDatedTimes.add(dateTime);
             }
         }
-        String evening = randomTodayEveningDateTime(random, completedMorning, now);
+        String evening = randomTodayEveningDateTime(random, now);
         if (!nextDatedTimes.contains(evening)) {
             nextDatedTimes.add(evening);
         }
         Collections.sort(nextDatedTimes);
-        return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly, fixedTimes, times, nextDatedTimes);
+        return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly,
+                fixedTimes, times, nextDatedTimes, oneShotTasks);
     }
 
     ScheduleConfig withoutDatedTime(String completedTime) {
@@ -156,7 +187,33 @@ final class ScheduleConfig {
         }
         ArrayList<String> nextDatedTimes = new ArrayList<>(datedTimes);
         nextDatedTimes.remove(completedTime);
-        return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly, fixedTimes, times, nextDatedTimes);
+        return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly,
+                fixedTimes, times, nextDatedTimes, oneShotTasks);
+    }
+
+    ScheduleConfig withoutOneShotTask(String alarmValue) {
+        OneShotTask completed = findOneShotTask(alarmValue);
+        if (completed == null) {
+            return this;
+        }
+        ArrayList<OneShotTask> remaining = new ArrayList<>(oneShotTasks);
+        remaining.remove(completed);
+        return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly,
+                fixedTimes, times, datedTimes, remaining);
+    }
+
+    OneShotTask findOneShotTask(String alarmValue) {
+        for (OneShotTask task : oneShotTasks) {
+            if (task.matchesAlarmValue(alarmValue)) {
+                return task;
+            }
+        }
+        return null;
+    }
+
+    int maxAttemptsFor(String alarmValue) {
+        OneShotTask task = findOneShotTask(alarmValue);
+        return task == null ? LaunchTracker.MAX_ATTEMPTS : task.maxAttempts;
     }
 
     String toJson() {
@@ -182,6 +239,11 @@ final class ScheduleConfig {
                 datedArray.put(dateTime);
             }
             object.put("datedTimes", datedArray);
+            JSONArray oneShotArray = new JSONArray();
+            for (OneShotTask task : oneShotTasks) {
+                oneShotArray.put(task.toJson());
+            }
+            object.put("oneShotTasks", oneShotArray);
         } catch (JSONException ignored) {
         }
         return object.toString();
@@ -196,9 +258,11 @@ final class ScheduleConfig {
             JSONArray array = object.optJSONArray("times");
             JSONArray fixedArray = object.optJSONArray("fixedTimes");
             JSONArray datedArray = object.optJSONArray("datedTimes");
+            JSONArray oneShotArray = object.optJSONArray("oneShotTasks");
             ArrayList<String> times = new ArrayList<>();
             ArrayList<String> fixedTimes = new ArrayList<>();
             ArrayList<String> datedTimes = new ArrayList<>();
+            ArrayList<OneShotTask> oneShotTasks = new ArrayList<>();
             if (fixedArray != null) {
                 for (int i = 0; i < fixedArray.length(); i++) {
                     String value = fixedArray.optString(i);
@@ -223,6 +287,14 @@ final class ScheduleConfig {
                     }
                 }
             }
+            if (oneShotArray != null) {
+                for (int i = 0; i < oneShotArray.length(); i++) {
+                    OneShotTask task = OneShotTask.fromJson(oneShotArray.optJSONObject(i));
+                    if (task != null) {
+                        oneShotTasks.add(task);
+                    }
+                }
+            }
             return new ScheduleConfig(
                     object.optBoolean("enabled", true),
                     object.optString("packageName", ""),
@@ -231,7 +303,8 @@ final class ScheduleConfig {
                     object.optBoolean("workdaysOnly", true),
                     fixedTimes,
                     times,
-                    datedTimes
+                    datedTimes,
+                    oneShotTasks
             );
         } catch (JSONException e) {
             return empty();
@@ -279,7 +352,7 @@ final class ScheduleConfig {
     }
 
     static String fixedTimeDescription() {
-        return "固定随机：早上 08:30-08:50；下班按当天生成，一二四 21:30-22:00，三五 18:00-21:29 且不早于上班后 9 小时 30 分";
+        return "固定随机：早上 08:30-08:50；下班按当天生成，一二四 20:30-21:00，三五 19:30-20:35";
     }
 
     private static int minutesOfDay(String value) {
@@ -322,51 +395,97 @@ final class ScheduleConfig {
         return cleanValues;
     }
 
+    private static ArrayList<OneShotTask> cleanOneShotTasks(List<OneShotTask> values) {
+        ArrayList<OneShotTask> cleanValues = new ArrayList<>();
+        if (values == null) {
+            return cleanValues;
+        }
+        for (OneShotTask task : values) {
+            if (task == null || !task.isValid()) {
+                continue;
+            }
+            boolean duplicate = false;
+            for (OneShotTask existing : cleanValues) {
+                if (existing.id.equals(task.id) || existing.dateTime.equals(task.dateTime)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) {
+                cleanValues.add(task);
+            }
+        }
+        Collections.sort(cleanValues, (left, right) -> {
+            int byTime = left.dateTime.compareTo(right.dateTime);
+            return byTime != 0 ? byTime : left.id.compareTo(right.id);
+        });
+        return cleanValues;
+    }
+
     private static String randomMorningTime(Random random, List<String> existing) {
         return randomTime(random, MORNING_START_MINUTES, MORNING_END_MINUTES, existing);
     }
 
-    private static String randomTodayEveningDateTime(Random random, String morning, Calendar now) {
-        int startMinutes = Math.max(
-                isOvertimeDay(now) ? EVENING_OVERTIME_START_MINUTES : EVENING_ALLOWED_START_MINUTES,
-                minutesOfDay(morning) + MINIMUM_FIXED_GAP_MINUTES
+    private static String randomTodayEveningDateTime(Random random, Calendar now) {
+        String time = randomTime(
+                random,
+                generatedEveningStartMinutes(now),
+                generatedEveningEndMinutes(now),
+                Collections.<String>emptyList()
         );
-        String time = randomTime(random, startMinutes, eveningEndMinutes(now), Collections.<String>emptyList());
         return formatDate(now) + " " + time;
     }
 
-    private String existingValidTodayEvening(String completedMorning, Calendar now, String datePrefix) {
+    private String existingValidTodayEvening(Calendar now, String datePrefix) {
         for (String dateTime : datedTimes) {
             if (!dateTime.startsWith(datePrefix + " ")) {
                 continue;
             }
             String time = dateTime.substring(11);
-            if (isValidGeneratedTodayEvening(time, completedMorning, now)) {
+            if (isValidGeneratedTodayEvening(time, now)) {
                 return dateTime;
             }
         }
         return "";
     }
 
-    private static boolean isValidGeneratedTodayEvening(String time, String completedMorning, Calendar now) {
+    private static boolean isValidGeneratedTodayEvening(String time, Calendar now) {
         if (!isValidTime(time)) {
             return false;
         }
         int minutes = minutesOfDay(time);
-        int startMinutes = Math.max(
-                isOvertimeDay(now) ? EVENING_OVERTIME_START_MINUTES : EVENING_ALLOWED_START_MINUTES,
-                minutesOfDay(completedMorning) + MINIMUM_FIXED_GAP_MINUTES
-        );
-        return minutes >= startMinutes && minutes <= eveningEndMinutes(now);
+        return minutes >= generatedEveningStartMinutes(now)
+                && minutes <= generatedEveningEndMinutes(now);
     }
 
-    private static int eveningEndMinutes(Calendar now) {
-        return isOvertimeDay(now) ? EVENING_END_MINUTES : EVENING_NORMAL_END_MINUTES;
+    static boolean isGeneratedEveningDateTime(String value, Calendar day) {
+        if (day == null || !isValidDateTime(value) || !isGeneratedWorkday(day)) {
+            return false;
+        }
+        return value.startsWith(formatDate(day) + " ")
+                && isValidGeneratedTodayEvening(value.substring(11), day);
     }
 
-    private static boolean isOvertimeDay(Calendar calendar) {
+    private static int generatedEveningStartMinutes(Calendar now) {
+        return isMondayTuesdayOrThursday(now)
+                ? MON_TUE_THU_EVENING_START_MINUTES
+                : WED_FRI_EVENING_START_MINUTES;
+    }
+
+    private static int generatedEveningEndMinutes(Calendar now) {
+        return isMondayTuesdayOrThursday(now)
+                ? MON_TUE_THU_EVENING_END_MINUTES
+                : WED_FRI_EVENING_END_MINUTES;
+    }
+
+    private static boolean isMondayTuesdayOrThursday(Calendar calendar) {
         int day = calendar.get(Calendar.DAY_OF_WEEK);
         return day == Calendar.MONDAY || day == Calendar.TUESDAY || day == Calendar.THURSDAY;
+    }
+
+    private static boolean isGeneratedWorkday(Calendar calendar) {
+        int day = calendar.get(Calendar.DAY_OF_WEEK);
+        return day >= Calendar.MONDAY && day <= Calendar.FRIDAY;
     }
 
     private static ArrayList<String> singleFixedMorning(String morning) {

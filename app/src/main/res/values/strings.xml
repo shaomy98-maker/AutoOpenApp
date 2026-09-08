@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">定时打开应用</string>
+    <string name="cleanup_accessibility_service_name">定时打开应用：目标自动清理</string>
+    <string name="cleanup_accessibility_description">目标应用成功打开 1 分钟后，自动进入应用信息页并确认强行停止；识别失败时清理最近任务。</string>
 </resources>

@@ -54,6 +54,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".TargetCleanupReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:exported="false">
             <intent-filter>
@@ -105,5 +109,18 @@
             android:name=".ScheduleHealthJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".TargetCleanupAccessibilityService"
+            android:exported="true"
+            android:label="@string/cleanup_accessibility_service_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/target_cleanup_accessibility_service" />
+        </service>
     </application>
 </manifest>

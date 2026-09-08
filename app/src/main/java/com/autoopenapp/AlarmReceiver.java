@@ -15,7 +15,8 @@ public class AlarmReceiver extends BroadcastReceiver {
         RunLog.i(context, "AlarmReceiver 收到" + (isRetry ? "补偿重试" : "闹钟") + "广播 attempt=" + attempt + " value=" + alarmTime);
 
         if (!ScheduleConfig.isValidTime(alarmTime)
-                && !ScheduleConfig.isValidDateTime(alarmTime)) {
+                && !ScheduleConfig.isValidDateTime(alarmTime)
+                && !OneShotTask.isAlarmValue(alarmTime)) {
             RunLog.i(context, "忽略缺少有效任务值的闹钟广播 value=" + alarmTime);
             if (!isRetry) {
                 AlarmScheduler.reschedule(context);
@@ -50,10 +51,25 @@ public class AlarmReceiver extends BroadcastReceiver {
                 return;
             }
 
+            OneShotTask oneShotTask = config.findOneShotTask(alarmTime);
+            if (OneShotTask.isAlarmValue(alarmTime) && oneShotTask == null) {
+                RunLog.i(context, "单次任务已删除或完成，忽略残留闹钟 value=" + alarmTime);
+                AlarmScheduler.cancelRetry(context, alarmTime);
+                AlarmScheduler.reschedule(context);
+                return;
+            }
+
             if (isRetry && ForegroundAppVerifier.canVerify(context)
                     && LaunchTracker.targetObservedAfterDispatch(context, alarmTime, config.packageName)) {
                 RunLog.i(context, "已确认目标应用进入前台，停止补偿重试 value=" + alarmTime);
                 TargetLauncher.confirmObservedSuccess(context, alarmTime);
+                return;
+            }
+
+            int maxAttempts = config.maxAttemptsFor(alarmTime);
+            if (isRetry && attempt >= maxAttempts) {
+                RunLog.i(context, "最终前台验证未确认成功，且已达最大尝试次数 "
+                        + maxAttempts + "，停止补拉 value=" + alarmTime);
                 return;
             }
 
@@ -72,19 +88,31 @@ public class AlarmReceiver extends BroadcastReceiver {
                 }
             }
 
-            RunLog.i(context, "闹钟配置有效，准备拉起目标，alarmTime=" + alarmTime + ", times=" + config.allTimes() + ", datedTimes=" + config.datedTimes);
+            RunLog.i(context, "闹钟配置有效，准备拉起目标，alarmTime=" + alarmTime
+                    + ", maxAttempts=" + config.maxAttemptsFor(alarmTime)
+                    + ", times=" + config.allTimes() + ", datedTimes=" + config.datedTimes);
             KeepAliveService.start(context);
             TargetLauncher.fireLaunch(context, alarmTime);
+
+            // Some devices cannot verify the foreground app. In that path a successfully
+            // accepted launch is completed synchronously, so do not recreate a retry that
+            // finishSuccessfulAlarm has just cancelled.
+            if (LaunchTracker.recentlySucceeded(context, alarmTime)) {
+                RunLog.i(context, "本次拉起已确认成功，不再安排补偿重试 value=" + alarmTime);
+                AlarmScheduler.cancelRetry(context, alarmTime);
+                return;
+            }
 
             if (!isRetry) {
                 AlarmScheduler.reschedule(context);
             }
 
             int nextAttempt = attempt + 1;
-            if (nextAttempt < LaunchTracker.MAX_ATTEMPTS) {
+            if (nextAttempt <= maxAttempts) {
                 AlarmScheduler.scheduleRetry(context, alarmTime, nextAttempt);
             } else {
-                RunLog.i(context, "已达最大补偿重试次数，停止补拉 value=" + alarmTime);
+                RunLog.i(context, "已达本任务最大尝试次数 " + maxAttempts
+                        + "，停止补拉 value=" + alarmTime);
             }
         } finally {
             if (wakeLock != null && wakeLock.isHeld()) {

@@ -71,7 +71,7 @@ public class ScheduleConfigTest {
     }
 
     @Test
-    public void completedMorning_createsNormalWednesdayDatedEveningBeforeNineThirty() {
+    public void completedMorning_createsWednesdayEveningWithinConfiguredWindow() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -91,13 +91,12 @@ public class ScheduleConfigTest {
         assertEquals(1, updated.datedTimes.size());
         assertTrue(updated.datedTimes.get(0).startsWith("2026-08-19 "));
         String time = updated.datedTimes.get(0).substring(11);
-        assertTrue(minutesOfDay(time) >= minutesOfDay("18:13"));
-        assertTrue(minutesOfDay(time) < minutesOfDay("21:30"));
-        assertTrue(minutesOfDay(time) <= minutesOfDay("21:29"));
+        assertTrue(minutesOfDay(time) >= minutesOfDay("19:30"));
+        assertTrue(minutesOfDay(time) <= minutesOfDay("20:35"));
     }
 
     @Test
-    public void completedMorning_neverCreatesNormalWednesdayDatedEveningAtOrAfterNineThirty() {
+    public void completedMorning_wednesdayMaximumIsEightThirtyFive() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -115,7 +114,7 @@ public class ScheduleConfigTest {
         );
 
         String time = updated.datedTimes.get(0).substring(11);
-        assertEquals("21:29", time);
+        assertEquals("20:35", time);
     }
 
     @Test
@@ -128,7 +127,7 @@ public class ScheduleConfigTest {
                 true,
                 Collections.singletonList("08:43"),
                 Collections.<String>emptyList(),
-                Collections.singletonList("2026-08-19 18:30")
+                Collections.singletonList("2026-08-19 19:45")
         );
 
         ScheduleConfig updated = config.withRegeneratedFixedTime(
@@ -137,11 +136,11 @@ public class ScheduleConfigTest {
                 maxRandom()
         );
 
-        assertEquals(Collections.singletonList("2026-08-19 18:30"), updated.datedTimes);
+        assertEquals(Collections.singletonList("2026-08-19 19:45"), updated.datedTimes);
     }
 
     @Test
-    public void completedMorning_replacesExistingInvalidNormalWednesdayEvening() {
+    public void completedMorning_replacesExistingEveningOutsideWednesdayWindow() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -159,11 +158,11 @@ public class ScheduleConfigTest {
                 maxRandom()
         );
 
-        assertEquals(Collections.singletonList("2026-08-19 21:29"), updated.datedTimes);
+        assertEquals(Collections.singletonList("2026-08-19 20:35"), updated.datedTimes);
     }
 
     @Test
-    public void completedMorning_createsOvertimeMondayDatedEveningAfterNineThirty() {
+    public void completedMorning_createsMondayEveningWithinConfiguredWindow() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -182,8 +181,113 @@ public class ScheduleConfigTest {
 
         assertEquals(1, updated.datedTimes.size());
         String time = updated.datedTimes.get(0).substring(11);
-        assertTrue(minutesOfDay(time) >= minutesOfDay("21:30"));
-        assertTrue(minutesOfDay(time) <= minutesOfDay("22:00"));
+        assertTrue(minutesOfDay(time) >= minutesOfDay("20:30"));
+        assertTrue(minutesOfDay(time) <= minutesOfDay("21:00"));
+    }
+
+    @Test
+    public void completedMorning_tuesdayAndThursdayMaximumIsNineOClock() {
+        int[] days = {18, 20};
+        for (int day : days) {
+            ScheduleConfig config = new ScheduleConfig(
+                    true,
+                    ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                    ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                    "",
+                    true,
+                    Collections.singletonList("08:43"),
+                    Collections.<String>emptyList()
+            );
+
+            ScheduleConfig updated = config.withRegeneratedFixedTime(
+                    "08:43",
+                    calendar(2026, Calendar.AUGUST, day, 9, 0),
+                    maxRandom()
+            );
+
+            assertEquals("21:00", updated.datedTimes.get(0).substring(11));
+        }
+    }
+
+    @Test
+    public void completedMorning_fridayMaximumIsEightThirtyFive() {
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList()
+        );
+
+        ScheduleConfig updated = config.withRegeneratedFixedTime(
+                "08:43",
+                calendar(2026, Calendar.AUGUST, 21, 9, 0),
+                maxRandom()
+        );
+
+        assertEquals("20:35", updated.datedTimes.get(0).substring(11));
+    }
+
+    @Test
+    public void firstLoadOnMonday_createsTodayEveningWithoutMorningSuccess() {
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList()
+        );
+
+        ScheduleConfig updated = config.withTodayEveningIfNeeded(
+                calendar(2026, Calendar.AUGUST, 17, 16, 0),
+                maxRandom()
+        );
+
+        assertEquals(Collections.singletonList("2026-08-17 21:00"), updated.datedTimes);
+    }
+
+    @Test
+    public void firstLoadOnWeekend_doesNotCreateEveningTask() {
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList()
+        );
+
+        ScheduleConfig updated = config.withTodayEveningIfNeeded(
+                calendar(2026, Calendar.AUGUST, 22, 16, 0),
+                maxRandom()
+        );
+
+        assertTrue(updated.datedTimes.isEmpty());
+    }
+
+    @Test
+    public void firstLoadAfterEveningWindow_doesNotCreateExpiredTask() {
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList()
+        );
+
+        ScheduleConfig updated = config.withTodayEveningIfNeeded(
+                calendar(2026, Calendar.AUGUST, 17, 21, 1),
+                maxRandom()
+        );
+
+        assertTrue(updated.datedTimes.isEmpty());
     }
 
     @Test
@@ -196,12 +300,12 @@ public class ScheduleConfigTest {
                 true,
                 Collections.singletonList("08:43"),
                 Collections.<String>emptyList(),
-                Collections.singletonList("2026-08-19 18:30")
+                Collections.singletonList("2026-08-19 19:45")
         );
 
         ScheduleConfig updated = config.withRegeneratedFixedTime(
-                "2026-08-19 18:30",
-                calendar(2026, Calendar.AUGUST, 19, 19, 0),
+                "2026-08-19 19:45",
+                calendar(2026, Calendar.AUGUST, 19, 20, 0),
                 new Random(0)
         );
 
@@ -209,6 +313,94 @@ public class ScheduleConfigTest {
         assertEquals(1, updated.fixedTimes.size());
         assertTrue(minutesOfDay(updated.fixedTimes.get(0)) >= minutesOfDay("08:30"));
         assertTrue(minutesOfDay(updated.fixedTimes.get(0)) <= minutesOfDay("08:50"));
+    }
+
+    @Test
+    public void oneShotTask_keepsDateAndAttemptCount() {
+        OneShotTask task = new OneShotTask("test-task", "2026-08-28 18:30", 3);
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                Collections.singletonList(task)
+        );
+
+        assertEquals(1, config.oneShotTasks.size());
+        assertEquals("2026-08-28 18:30", config.oneShotTasks.get(0).dateTime);
+        assertEquals(3, config.oneShotTasks.get(0).maxAttempts);
+        assertEquals("oneshot:test-task", config.oneShotTasks.get(0).alarmValue());
+    }
+
+    @Test
+    public void oneShotTask_invalidAttemptCountIsDropped() {
+        OneShotTask invalid = new OneShotTask("invalid-task", "2026-08-28 18:30", 4);
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                Collections.singletonList(invalid)
+        );
+
+        assertTrue(config.oneShotTasks.isEmpty());
+    }
+
+    @Test
+    public void oneShotTask_successRemovesOnlyMatchingTask() {
+        OneShotTask completed = new OneShotTask("completed", "2026-08-28 18:30", 2);
+        OneShotTask future = new OneShotTask("future", "2026-08-29 18:30", 3);
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                Arrays.asList(completed, future)
+        );
+
+        ScheduleConfig updated = config.withoutOneShotTask(completed.alarmValue());
+
+        assertEquals(1, updated.oneShotTasks.size());
+        assertEquals("future", updated.oneShotTasks.get(0).id);
+        assertEquals(3, updated.maxAttemptsFor(future.alarmValue()));
+        assertEquals(LaunchTracker.MAX_ATTEMPTS, updated.maxAttemptsFor("08:43"));
+    }
+
+    @Test
+    public void fixedTimeRegenerationPreservesOneShotTasks() {
+        OneShotTask task = new OneShotTask("preserved", "2026-08-28 18:30", 2);
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
+                Collections.singletonList(task)
+        );
+
+        ScheduleConfig updated = config.withRegeneratedFixedTime(
+                "08:43",
+                calendar(2026, Calendar.AUGUST, 28, 9, 0),
+                new Random(0)
+        );
+
+        assertEquals(1, updated.oneShotTasks.size());
+        assertEquals("preserved", updated.oneShotTasks.get(0).id);
     }
 
     private static int minutesOfDay(String value) {

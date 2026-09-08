@@ -26,6 +26,10 @@ final class AlarmIdentity {
         return build("retry-show", alarmValue);
     }
 
+    static String cleanupOperation(String cleanupValue) {
+        return build("cleanup", cleanupValue);
+    }
+
     private static String build(String type, String alarmValue) {
         return PREFIX + type + "/" + percentEncode(alarmValue == null ? "" : alarmValue);
     }

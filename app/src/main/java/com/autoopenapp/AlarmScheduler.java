@@ -62,6 +62,18 @@ final class AlarmScheduler {
         cancelAllInternal(context, alarmManager, config);
         int scheduledCount = 0;
         long now = System.currentTimeMillis();
+        for (OneShotTask task : config.oneShotTasks) {
+            long triggerAt = ScheduleConfig.parseDateTimeMillis(task.dateTime);
+            if (triggerAt <= now) {
+                RunLog.i(context, "跳过已过期单次任务 " + task.dateTime);
+                continue;
+            }
+            if (scheduleOne(context, alarmManager, task.alarmValue(), triggerAt,
+                    "已安排单次任务 " + task.dateTime + "，最多尝试 "
+                            + task.maxAttempts + " 次，value=", exactAllowed)) {
+                scheduledCount++;
+            }
+        }
         for (String dateTime : config.datedTimes) {
             long triggerAt = ScheduleConfig.parseDateTimeMillis(dateTime);
             if (triggerAt <= now) {
@@ -84,7 +96,7 @@ final class AlarmScheduler {
             }
         }
         if (scheduledCount == 0) {
-            RunLog.i(context, "未安排闹钟：没有未来指定日期时间，且每日时间都不在允许时间段，"
+            RunLog.i(context, "未安排闹钟：没有未来单次/指定日期时间，且每日时间都不在允许时间段，"
                     + ScheduleConfig.allowedTimeDescription());
         }
     }
@@ -203,6 +215,12 @@ final class AlarmScheduler {
         }
         long now = System.currentTimeMillis();
         long best = Long.MAX_VALUE;
+        for (OneShotTask task : config.oneShotTasks) {
+            long triggerAt = ScheduleConfig.parseDateTimeMillis(task.dateTime);
+            if (triggerAt > now && triggerAt < best) {
+                best = triggerAt;
+            }
+        }
         for (String dateTime : config.datedTimes) {
             long triggerAt = ScheduleConfig.parseDateTimeMillis(dateTime);
             if (triggerAt > now && triggerAt < best) {
@@ -249,7 +267,7 @@ final class AlarmScheduler {
     }
 
     static boolean shouldBypassTimeLimits(String alarmTime) {
-        return ScheduleConfig.isValidDateTime(alarmTime);
+        return ScheduleConfig.isValidDateTime(alarmTime) || OneShotTask.isAlarmValue(alarmTime);
     }
 
     private static boolean scheduleOne(

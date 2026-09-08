@@ -18,6 +18,7 @@ import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.NumberPicker;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -50,6 +51,7 @@ public class MainActivity extends android.app.Activity {
     private final ArrayList<String> fixedTimes = new ArrayList<>();
     private final ArrayList<String> times = new ArrayList<>();
     private final ArrayList<String> datedTimes = new ArrayList<>();
+    private final ArrayList<OneShotTask> oneShotTasks = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -228,7 +230,7 @@ public class MainActivity extends android.app.Activity {
 
     private void addActionGrid(LinearLayout root) {
         LinearLayout row1 = actionRow();
-        row1.addView(actionCircle("+", "指定日期", true, v -> showDateTimeDialog()), circleParams(false));
+        row1.addView(actionCircle("+", "单次任务", true, v -> showDateTimeDialog()), circleParams(false));
         row1.addView(actionCircle("◷", "每日时间", false, v -> showDailyTimeDialog()), circleParams(false));
         row1.addView(actionCircle("◎", "目标应用", false, v -> showTargetDialog()), circleParams(false));
         row1.addView(actionCircle("⚙", "权限设置", false, v -> showSettingsDialog()), circleParams(false));
@@ -343,6 +345,8 @@ public class MainActivity extends android.app.Activity {
             times.addAll(config.times);
             datedTimes.clear();
             datedTimes.addAll(config.datedTimes);
+            oneShotTasks.clear();
+            oneShotTasks.addAll(config.oneShotTasks);
             scheduleEnabled = config.enabled;
             updateEnableButton();
             workdaysOnlySwitch.setChecked(config.workdaysOnly);
@@ -361,7 +365,8 @@ public class MainActivity extends android.app.Activity {
                 workdaysOnlySwitch.isChecked(),
                 fixedTimes,
                 times,
-                datedTimes
+                datedTimes,
+                oneShotTasks
         );
     }
 
@@ -411,6 +416,11 @@ public class MainActivity extends android.app.Activity {
         if (!PermissionUtil.hasUsageAccess(this)) {
             missing.add("使用情况访问（验证目标真正打开并自动补拉）");
         }
+        if (!PermissionUtil.hasAccessibilityAccess(this)) {
+            missing.add(PermissionUtil.hasAccessibilityShortcutConfigured(this)
+                    ? "无障碍自动操作（当前只是音量键快捷方式，请到“已下载的服务”中开启）"
+                    : "无障碍自动操作（请到“已下载的服务”中开启，1 分钟后结束目标应用）");
+        }
         if (missing.isEmpty()) {
             return;
         }
@@ -431,9 +441,9 @@ public class MainActivity extends android.app.Activity {
     private void showDateTimeDialog() {
         LinearLayout panel = dialogPanel();
         panel.addView(dialogIcon("+", 0xFFEFF6FF, 0xFF2563EB), new LinearLayout.LayoutParams(dp(62), dp(62)));
-        TextView title = dialogTitle("添加指定日期时间");
+        TextView title = dialogTitle("添加单次任务");
         panel.addView(title, matchWrapWithTop(14));
-        TextView subtitle = dialogSubtitle("最高优先级，不受每日允许时间段限制");
+        TextView subtitle = dialogSubtitle("仅在所选时间触发，成功后不再重复");
         panel.addView(subtitle, matchWrap());
 
         EditText input = dialogInput("2026-05-20 15:30", InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_NORMAL);
@@ -443,6 +453,28 @@ public class MainActivity extends android.app.Activity {
         Button choose = button("选择日期和时间", 0xFF101828, 0xFFF1F5F9, 0xFFF1F5F9);
         choose.setOnClickListener(v -> showDateTimePicker(input));
         panel.addView(choose, matchWrapWithTop(10));
+
+        LinearLayout attemptRow = new LinearLayout(this);
+        attemptRow.setGravity(Gravity.CENTER_VERTICAL);
+        attemptRow.setPadding(dp(16), dp(8), dp(10), dp(8));
+        attemptRow.setBackground(rounded(0xFFF7F8FA, 0xFFE1E5EC, 24));
+        LinearLayout attemptText = new LinearLayout(this);
+        attemptText.setOrientation(LinearLayout.VERTICAL);
+        TextView attemptTitle = sectionTitle("最多尝试次数");
+        textDp(attemptTitle, 14);
+        attemptText.addView(attemptTitle, matchWrap());
+        attemptText.addView(dialogSubtitle("失败时每 20 秒再试，成功即停止"), matchWrap());
+        attemptRow.addView(attemptText,
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        NumberPicker attemptPicker = new NumberPicker(this);
+        attemptPicker.setMinValue(OneShotTask.MIN_ATTEMPTS);
+        attemptPicker.setMaxValue(OneShotTask.MAX_ATTEMPTS);
+        attemptPicker.setValue(OneShotTask.MIN_ATTEMPTS);
+        attemptPicker.setDisplayedValues(new String[]{"1 次", "2 次", "3 次"});
+        attemptPicker.setWrapSelectorWheel(false);
+        attemptRow.addView(attemptPicker, new LinearLayout.LayoutParams(dp(92), dp(96)));
+        panel.addView(attemptRow, matchWrapWithTop(12));
 
         AlertDialog dialog = createContentDialog(panel);
         LinearLayout actions = dialogActions();
@@ -455,9 +487,10 @@ public class MainActivity extends android.app.Activity {
                 toast("请输入日期时间，例如 2026-05-20 15:30");
                 return;
             }
-            addDateTimeValue(value);
-            dateTimeInput.setText("");
-            dialog.dismiss();
+            if (addOneShotTask(value, attemptPicker.getValue())) {
+                dateTimeInput.setText("");
+                dialog.dismiss();
+            }
         });
         actions.addView(cancel, new LinearLayout.LayoutParams(0, dp(52), 1));
         LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, dp(52), 1);
@@ -781,6 +814,40 @@ public class MainActivity extends android.app.Activity {
         saveAndSchedule(false);
     }
 
+    private boolean addOneShotTask(String value, int maxAttempts) {
+        if (!ScheduleConfig.isValidDateTime(value)) {
+            toast("日期时间格式不正确");
+            return false;
+        }
+        if (ScheduleConfig.parseDateTimeMillis(value) <= System.currentTimeMillis()) {
+            toast("单次任务时间必须晚于当前时间");
+            return false;
+        }
+        if (maxAttempts < OneShotTask.MIN_ATTEMPTS || maxAttempts > OneShotTask.MAX_ATTEMPTS) {
+            toast("执行次数只能选择 1 到 3 次");
+            return false;
+        }
+        for (OneShotTask task : oneShotTasks) {
+            if (task.dateTime.equals(value)) {
+                toast("该时间已经有单次任务");
+                return false;
+            }
+        }
+        if (datedTimes.contains(value)) {
+            toast("该时间已经有指定日期任务");
+            return false;
+        }
+        oneShotTasks.add(OneShotTask.create(value, maxAttempts));
+        java.util.Collections.sort(oneShotTasks,
+                (left, right) -> left.dateTime.compareTo(right.dateTime));
+        scheduleEnabled = true;
+        updateEnableButton();
+        renderTimes();
+        saveAndSchedule(false);
+        toast("单次任务已开启，最多尝试 " + maxAttempts + " 次");
+        return true;
+    }
+
     private void addManualTime() {
         String value = normalizeTime(timeInput.getText().toString());
         if (!ScheduleConfig.isValidTime(value)) {
@@ -855,7 +922,7 @@ public class MainActivity extends android.app.Activity {
     private void renderTimes() {
         timesContainer.removeAllViews();
         updateDashboard();
-        if (datedTimes.isEmpty() && fixedTimes.isEmpty() && times.isEmpty()) {
+        if (oneShotTasks.isEmpty() && datedTimes.isEmpty() && fixedTimes.isEmpty() && times.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setText("还没有添加时间");
             empty.setTextColor(0xFF6B7280);
@@ -864,6 +931,36 @@ public class MainActivity extends android.app.Activity {
             empty.setBackground(rounded(0xFFFFFFFF, 0xFFE1E5EC, 18));
             timesContainer.addView(empty, matchWrap());
             return;
+        }
+        for (OneShotTask task : new ArrayList<>(oneShotTasks)) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(14), dp(14), dp(14));
+            row.setBackground(rounded(0xFFECFDF3, 0xFFA6F4C5, 28));
+            TextView dot = taskDot("单", 0xFFD1FADF, 0xFF067647);
+            row.addView(dot, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            TextView value = new TextView(this);
+            value.setText("单次任务 · 最多尝试 " + task.maxAttempts + " 次\n"
+                    + task.dateTime.substring(5));
+            textDp(value, 16);
+            value.setTypeface(Typeface.DEFAULT_BOLD);
+            value.setTextColor(0xFF101828);
+            LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1
+            );
+            valueParams.leftMargin = dp(12);
+            row.addView(value, valueParams);
+            Button remove = button("删", 0xFF067647, 0xFFD1FADF, 0xFFD1FADF);
+            remove.setOnClickListener(v -> {
+                AlarmScheduler.cancelValue(this, task.alarmValue());
+                oneShotTasks.remove(task);
+                renderTimes();
+                saveAndSchedule(false);
+            });
+            row.addView(remove, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            timesContainer.addView(row, matchWrapWithTop(10));
         }
         for (String dateTime : new ArrayList<>(datedTimes)) {
             LinearLayout row = new LinearLayout(this);
@@ -899,7 +996,7 @@ public class MainActivity extends android.app.Activity {
             row.addView(dot, new LinearLayout.LayoutParams(dp(48), dp(48)));
             TextView value = new TextView(this);
             value.setText("早间自动 08:30-08:50\n"
-                    + time + " · 下班按当天生成：一二四 21:30 后，三五最晚 21:29");
+                    + time + " · 下班按当天生成：一二四 20:30-21:00，三五 19:30-20:35");
             textDp(value, 17);
             value.setTypeface(Typeface.DEFAULT_BOLD);
             value.setTextColor(0xFF2542BD);
@@ -962,7 +1059,7 @@ public class MainActivity extends android.app.Activity {
             packageName = ScheduleConfig.DEFAULT_PACKAGE_NAME;
         }
         targetSummaryView.setText("目标应用\n" + targetDisplayName(packageName));
-        int total = datedTimes.size() + fixedTimes.size() + times.size();
+        int total = oneShotTasks.size() + datedTimes.size() + fixedTimes.size() + times.size();
         taskCountView.setText("任务数量\n" + total);
     }
 
@@ -980,6 +1077,13 @@ public class MainActivity extends android.app.Activity {
         long now = System.currentTimeMillis();
         String nextDateTime = "";
         long nextDateTimeMillis = Long.MAX_VALUE;
+        for (OneShotTask task : oneShotTasks) {
+            long millis = ScheduleConfig.parseDateTimeMillis(task.dateTime);
+            if (millis > now && millis < nextDateTimeMillis) {
+                nextDateTimeMillis = millis;
+                nextDateTime = task.dateTime;
+            }
+        }
         for (String value : datedTimes) {
             long millis = ScheduleConfig.parseDateTimeMillis(value);
             if (millis > now && millis < nextDateTimeMillis) {
@@ -1002,6 +1106,11 @@ public class MainActivity extends android.app.Activity {
             return "暂无可执行时间";
         }
         if (nextValue.length() > 5) {
+            for (OneShotTask task : oneShotTasks) {
+                if (task.dateTime.substring(5).equals(nextValue)) {
+                    return "单次任务 · 最多尝试 " + task.maxAttempts + " 次";
+                }
+            }
             return "指定日期时间 · 不受每日时间限制";
         }
         long triggerAt = nextDailyMillis(nextValue);

@@ -22,6 +22,8 @@ public class AlarmIdentityTest {
         assertNotEquals(AlarmIdentity.mainOperation(value), AlarmIdentity.retryOperation(value));
         assertNotEquals(AlarmIdentity.mainShow(value), AlarmIdentity.retryShow(value));
         assertNotEquals(AlarmIdentity.mainOperation(value), AlarmIdentity.mainShow(value));
+        assertNotEquals(AlarmIdentity.mainOperation(value), AlarmIdentity.cleanupOperation(value));
+        assertNotEquals(AlarmIdentity.retryOperation(value), AlarmIdentity.cleanupOperation(value));
     }
 
     @Test

@@ -69,6 +69,22 @@ final class LaunchTracker {
         return latestValue;
     }
 
+    static boolean hasGeneratedEveningSuccessToday(Context context, Calendar today) {
+        for (Map.Entry<String, ?> entry : prefs(context).getAll().entrySet()) {
+            if (!entry.getKey().startsWith(KEY_SUCCESS_AT_PREFIX)
+                    || !(entry.getValue() instanceof Long)) {
+                continue;
+            }
+            String value = alarmValueFromSuccessKey(entry.getKey());
+            long succeededAt = (Long) entry.getValue();
+            if (ScheduleConfig.isGeneratedEveningDateTime(value, today)
+                    && isSameDay(succeededAt, today)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean targetObservedAfterDispatch(
             Context context,
             String alarmValue,
