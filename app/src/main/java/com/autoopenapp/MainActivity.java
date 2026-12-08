@@ -963,17 +963,41 @@ public class MainActivity extends android.app.Activity {
             timesContainer.addView(row, matchWrapWithTop(10));
         }
         for (String dateTime : new ArrayList<>(datedTimes)) {
+            String fixedMorning = fixedTimes.isEmpty() ? "" : fixedTimes.get(0);
+            String eveningTime = dateTime.substring(11);
+            int overtimeMinutes = ScheduleConfig.generatedOvertimeMinutes(
+                    fixedMorning,
+                    eveningTime
+            );
+            boolean controlledEvening = ScheduleConfig.isControlledOvertimePair(
+                    fixedMorning,
+                    eveningTime
+            );
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(14), dp(14), dp(14), dp(14));
-            row.setBackground(rounded(0xFFFFF7ED, 0xFFFDBA74, 28));
-            TextView dot = taskDot("定", 0xFFFFE8C2, 0xFF9A3412);
+            row.setBackground(rounded(
+                    controlledEvening ? 0xFFEFF6FF : 0xFFFFF7ED,
+                    controlledEvening ? 0xFFBFDBFE : 0xFFFDBA74,
+                    28
+            ));
+            TextView dot = controlledEvening
+                    ? taskDot("晚", 0xFFDBEAFE, 0xFF1D4ED8)
+                    : taskDot("定", 0xFFFFE8C2, 0xFF9A3412);
             row.addView(dot, new LinearLayout.LayoutParams(dp(48), dp(48)));
             TextView value = new TextView(this);
-            value.setText("指定日期 · 最高优先级\n" + dateTime.substring(5));
+            value.setText(controlledEvening
+                    ? String.format(
+                            Locale.CHINA,
+                            "自动下班 · 折算加班 %.2f 小时\n%s（上班 %s）",
+                            overtimeMinutes / 60.0,
+                            dateTime.substring(5),
+                            fixedMorning
+                    )
+                    : "指定日期 · 最高优先级\n" + dateTime.substring(5));
             textDp(value, 16);
             value.setTypeface(Typeface.DEFAULT_BOLD);
-            value.setTextColor(0xFF101828);
+            value.setTextColor(controlledEvening ? 0xFF2542BD : 0xFF101828);
             LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
             valueParams.leftMargin = dp(12);
             row.addView(value, valueParams);
@@ -995,9 +1019,10 @@ public class MainActivity extends android.app.Activity {
             TextView dot = taskDot("早", 0xFFDBEAFE, 0xFF1D4ED8);
             row.addView(dot, new LinearLayout.LayoutParams(dp(48), dp(48)));
             TextView value = new TextView(this);
-            value.setText("早间自动 08:30-08:50\n"
-                    + time + " · 下班按当天生成：一二四 20:30-21:00，三五 19:30-20:35");
-            textDp(value, 17);
+            value.setText("自动上班 " + time + "\n下班 "
+                    + ScheduleConfig.controlledEveningRange(time)
+                    + " · 加班 1.8-2.0 小时");
+            textDp(value, 16);
             value.setTypeface(Typeface.DEFAULT_BOLD);
             value.setTextColor(0xFF2542BD);
             LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);

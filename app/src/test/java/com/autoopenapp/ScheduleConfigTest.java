@@ -71,7 +71,7 @@ public class ScheduleConfigTest {
     }
 
     @Test
-    public void completedMorning_createsWednesdayEveningWithinConfiguredWindow() {
+    public void completedMorning_createsEveningWithControlledOvertime() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -91,12 +91,13 @@ public class ScheduleConfigTest {
         assertEquals(1, updated.datedTimes.size());
         assertTrue(updated.datedTimes.get(0).startsWith("2026-08-19 "));
         String time = updated.datedTimes.get(0).substring(11);
-        assertTrue(minutesOfDay(time) >= minutesOfDay("19:30"));
-        assertTrue(minutesOfDay(time) <= minutesOfDay("20:35"));
+        assertTrue(ScheduleConfig.isControlledOvertimePair("08:43", time));
+        assertTrue(ScheduleConfig.generatedOvertimeMinutes("08:43", time) >= 108);
+        assertTrue(ScheduleConfig.generatedOvertimeMinutes("08:43", time) <= 120);
     }
 
     @Test
-    public void completedMorning_wednesdayMaximumIsEightThirtyFive() {
+    public void completedMorning_maximumOvertimeIsExactlyTwoHours() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -114,7 +115,31 @@ public class ScheduleConfigTest {
         );
 
         String time = updated.datedTimes.get(0).substring(11);
-        assertEquals("20:35", time);
+        assertEquals("20:13", time);
+        assertEquals(120, ScheduleConfig.generatedOvertimeMinutes("08:43", time));
+    }
+
+    @Test
+    public void completedMorning_minimumOvertimeIsExactlyOnePointEightHours() {
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList()
+        );
+
+        ScheduleConfig updated = config.withRegeneratedFixedTime(
+                "08:43",
+                calendar(2026, Calendar.AUGUST, 19, 9, 0),
+                minRandom()
+        );
+
+        String time = updated.datedTimes.get(0).substring(11);
+        assertEquals("20:01", time);
+        assertEquals(108, ScheduleConfig.generatedOvertimeMinutes("08:43", time));
     }
 
     @Test
@@ -127,7 +152,7 @@ public class ScheduleConfigTest {
                 true,
                 Collections.singletonList("08:43"),
                 Collections.<String>emptyList(),
-                Collections.singletonList("2026-08-19 19:45")
+                Collections.singletonList("2026-08-19 20:05")
         );
 
         ScheduleConfig updated = config.withRegeneratedFixedTime(
@@ -136,11 +161,11 @@ public class ScheduleConfigTest {
                 maxRandom()
         );
 
-        assertEquals(Collections.singletonList("2026-08-19 19:45"), updated.datedTimes);
+        assertEquals(Collections.singletonList("2026-08-19 20:05"), updated.datedTimes);
     }
 
     @Test
-    public void completedMorning_replacesExistingEveningOutsideWednesdayWindow() {
+    public void completedMorning_replacesExistingEveningOutsideOvertimeRange() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -158,80 +183,44 @@ public class ScheduleConfigTest {
                 maxRandom()
         );
 
-        assertEquals(Collections.singletonList("2026-08-19 20:35"), updated.datedTimes);
+        assertEquals(Collections.singletonList("2026-08-19 20:13"), updated.datedTimes);
     }
 
     @Test
-    public void completedMorning_createsMondayEveningWithinConfiguredWindow() {
-        ScheduleConfig config = new ScheduleConfig(
-                true,
-                ScheduleConfig.DEFAULT_PACKAGE_NAME,
-                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
-                "",
-                true,
-                Collections.singletonList("08:43"),
-                Collections.<String>emptyList()
-        );
-
-        ScheduleConfig updated = config.withRegeneratedFixedTime(
-                "08:43",
-                calendar(2026, Calendar.AUGUST, 17, 9, 0),
-                new Random(0)
-        );
-
-        assertEquals(1, updated.datedTimes.size());
-        String time = updated.datedTimes.get(0).substring(11);
-        assertTrue(minutesOfDay(time) >= minutesOfDay("20:30"));
-        assertTrue(minutesOfDay(time) <= minutesOfDay("21:00"));
-    }
-
-    @Test
-    public void completedMorning_tuesdayAndThursdayMaximumIsNineOClock() {
-        int[] days = {18, 20};
-        for (int day : days) {
+    public void fiveWorkdayAverageAlwaysStaysInsideTargetRange() {
+        String[] mornings = {"08:30", "08:35", "08:40", "08:45", "08:50"};
+        int totalOvertimeMinutes = 0;
+        for (int index = 0; index < mornings.length; index++) {
+            String morning = mornings[index];
             ScheduleConfig config = new ScheduleConfig(
                     true,
                     ScheduleConfig.DEFAULT_PACKAGE_NAME,
                     ScheduleConfig.DEFAULT_ACTIVITY_NAME,
                     "",
                     true,
-                    Collections.singletonList("08:43"),
+                    Collections.singletonList(morning),
                     Collections.<String>emptyList()
             );
 
             ScheduleConfig updated = config.withRegeneratedFixedTime(
-                    "08:43",
-                    calendar(2026, Calendar.AUGUST, day, 9, 0),
-                    maxRandom()
+                    morning,
+                    calendar(2026, Calendar.AUGUST, 17 + index, 9, 0),
+                    new Random(index)
             );
 
-            assertEquals("21:00", updated.datedTimes.get(0).substring(11));
+            String evening = updated.datedTimes.get(0).substring(11);
+            int overtimeMinutes = ScheduleConfig.generatedOvertimeMinutes(morning, evening);
+            assertTrue(overtimeMinutes >= 108);
+            assertTrue(overtimeMinutes <= 120);
+            totalOvertimeMinutes += overtimeMinutes;
         }
+        double weeklyAverageHours = totalOvertimeMinutes / 5.0 / 60.0;
+        assertTrue(weeklyAverageHours >= 1.8);
+        assertTrue(weeklyAverageHours <= 2.0);
     }
 
     @Test
-    public void completedMorning_fridayMaximumIsEightThirtyFive() {
-        ScheduleConfig config = new ScheduleConfig(
-                true,
-                ScheduleConfig.DEFAULT_PACKAGE_NAME,
-                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
-                "",
-                true,
-                Collections.singletonList("08:43"),
-                Collections.<String>emptyList()
-        );
-
-        ScheduleConfig updated = config.withRegeneratedFixedTime(
-                "08:43",
-                calendar(2026, Calendar.AUGUST, 21, 9, 0),
-                maxRandom()
-        );
-
-        assertEquals("20:35", updated.datedTimes.get(0).substring(11));
-    }
-
-    @Test
-    public void firstLoadOnMonday_createsTodayEveningWithoutMorningSuccess() {
+    public void recoveryAfterMissedMorning_createsTodayEveningWithoutMorningSuccess() {
         ScheduleConfig config = new ScheduleConfig(
                 true,
                 ScheduleConfig.DEFAULT_PACKAGE_NAME,
@@ -243,11 +232,11 @@ public class ScheduleConfigTest {
         );
 
         ScheduleConfig updated = config.withTodayEveningIfNeeded(
-                calendar(2026, Calendar.AUGUST, 17, 16, 0),
+                calendar(2026, Calendar.AUGUST, 17, 9, 6),
                 maxRandom()
         );
 
-        assertEquals(Collections.singletonList("2026-08-17 21:00"), updated.datedTimes);
+        assertEquals(Collections.singletonList("2026-08-17 20:13"), updated.datedTimes);
     }
 
     @Test
@@ -288,6 +277,27 @@ public class ScheduleConfigTest {
         );
 
         assertTrue(updated.datedTimes.isEmpty());
+    }
+
+    @Test
+    public void firstLoadNearEveningDeadline_onlyCreatesFutureControlledTime() {
+        ScheduleConfig config = new ScheduleConfig(
+                true,
+                ScheduleConfig.DEFAULT_PACKAGE_NAME,
+                ScheduleConfig.DEFAULT_ACTIVITY_NAME,
+                "",
+                true,
+                Collections.singletonList("08:43"),
+                Collections.<String>emptyList()
+        );
+
+        ScheduleConfig updated = config.withTodayEveningIfNeeded(
+                calendar(2026, Calendar.AUGUST, 17, 20, 10),
+                minRandom()
+        );
+
+        assertEquals(Collections.singletonList("2026-08-17 20:11"), updated.datedTimes);
+        assertTrue(ScheduleConfig.isControlledOvertimePair("08:43", "20:11"));
     }
 
     @Test
@@ -419,6 +429,15 @@ public class ScheduleConfigTest {
             @Override
             public int nextInt(int bound) {
                 return bound - 1;
+            }
+        };
+    }
+
+    private static Random minRandom() {
+        return new Random() {
+            @Override
+            public int nextInt(int bound) {
+                return 0;
             }
         };
     }

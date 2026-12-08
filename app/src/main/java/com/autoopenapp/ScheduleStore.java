@@ -37,10 +37,13 @@ final class ScheduleStore {
             // ScheduleConfig.fromJson historically falls back to enabled defaults on a parse
             // error. Validate first so a damaged non-empty preference fails closed instead.
             new JSONObject(raw);
-            ScheduleConfig config = migrateTodayEveningIfNeeded(
-                    context,
-                    ScheduleConfig.fromJson(raw).withGeneratedFixedTimesIfNeeded()
-            );
+            ScheduleConfig normalizedConfig =
+                    ScheduleConfig.fromJson(raw).withGeneratedFixedTimesIfNeeded();
+            ScheduleConfig config = migrateTodayEveningIfNeeded(context, normalizedConfig);
+            if (!config.datedTimes.equals(normalizedConfig.datedTimes)) {
+                RunLog.i(context, "检测到今日自动晚间任务缺失或不符合规则，已自动补建/校准 "
+                        + config.datedTimes);
+            }
             String normalized = config.toJson();
             if (!normalized.equals(raw)) {
                 save(context, config);

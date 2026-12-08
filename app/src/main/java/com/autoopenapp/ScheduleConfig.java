@@ -24,10 +24,13 @@ final class ScheduleConfig {
     private static final int MORNING_END_MINUTES = 8 * 60 + 50;
     private static final int EVENING_ALLOWED_START_MINUTES = 18 * 60;
     private static final int EVENING_END_MINUTES = 22 * 60;
-    private static final int MON_TUE_THU_EVENING_START_MINUTES = 20 * 60 + 30;
-    private static final int MON_TUE_THU_EVENING_END_MINUTES = 21 * 60;
-    private static final int WED_FRI_EVENING_START_MINUTES = 19 * 60 + 30;
-    private static final int WED_FRI_EVENING_END_MINUTES = 20 * 60 + 35;
+    private static final int STANDARD_WORKDAY_MINUTES = 9 * 60 + 30;
+    private static final int MIN_OVERTIME_MINUTES = 108;
+    private static final int MAX_OVERTIME_MINUTES = 120;
+    private static final int EARLIEST_GENERATED_EVENING_MINUTES =
+            MORNING_START_MINUTES + STANDARD_WORKDAY_MINUTES + MIN_OVERTIME_MINUTES;
+    private static final int LATEST_GENERATED_EVENING_MINUTES =
+            MORNING_END_MINUTES + STANDARD_WORKDAY_MINUTES + MAX_OVERTIME_MINUTES;
 
     final boolean enabled;
     final String packageName;
@@ -109,8 +112,7 @@ final class ScheduleConfig {
                 MORNING_START_MINUTES,
                 MORNING_END_MINUTES
         );
-        int currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-        if (isEmpty(morning) || currentMinutes > generatedEveningEndMinutes(now)) {
+        if (isEmpty(morning)) {
             return this;
         }
         return withTodayEveningForCompletedMorningIfNeeded(morning, now, random);
@@ -150,7 +152,7 @@ final class ScheduleConfig {
             return this;
         }
         String datePrefix = formatDate(now);
-        String existing = existingValidTodayEvening(now, datePrefix);
+        String existing = existingValidTodayEvening(completedMorning, now, datePrefix);
         if (!isEmpty(existing)) {
             ArrayList<String> stableDatedTimes = new ArrayList<>();
             for (String dateTime : datedTimes) {
@@ -172,7 +174,11 @@ final class ScheduleConfig {
                 nextDatedTimes.add(dateTime);
             }
         }
-        String evening = randomTodayEveningDateTime(random, now);
+        String evening = randomTodayEveningDateTime(random, now, completedMorning);
+        if (isEmpty(evening)) {
+            return new ScheduleConfig(enabled, packageName, activityName, deepLink, workdaysOnly,
+                    fixedTimes, times, nextDatedTimes, oneShotTasks);
+        }
         if (!nextDatedTimes.contains(evening)) {
             nextDatedTimes.add(evening);
         }
@@ -352,7 +358,30 @@ final class ScheduleConfig {
     }
 
     static String fixedTimeDescription() {
-        return "固定随机：早上 08:30-08:50；下班按当天生成，一二四 20:30-21:00，三五 19:30-20:35";
+        return "自动联动：早上 08:30-08:50；下班按早间时间生成，折算加班 1.8-2.0 小时";
+    }
+
+    static int generatedOvertimeMinutes(String morning, String evening) {
+        if (!isValidTime(morning) || !isValidTime(evening)) {
+            return -1;
+        }
+        return minutesOfDay(evening) - minutesOfDay(morning) - STANDARD_WORKDAY_MINUTES;
+    }
+
+    static boolean isControlledOvertimePair(String morning, String evening) {
+        int overtimeMinutes = generatedOvertimeMinutes(morning, evening);
+        return overtimeMinutes >= MIN_OVERTIME_MINUTES
+                && overtimeMinutes <= MAX_OVERTIME_MINUTES;
+    }
+
+    static String controlledEveningRange(String morning) {
+        if (!isMorningFixedTime(morning)) {
+            return "19:48-20:20";
+        }
+        int morningMinutes = minutesOfDay(morning);
+        return formatMinutes(morningMinutes + STANDARD_WORKDAY_MINUTES + MIN_OVERTIME_MINUTES)
+                + "-"
+                + formatMinutes(morningMinutes + STANDARD_WORKDAY_MINUTES + MAX_OVERTIME_MINUTES);
     }
 
     private static int minutesOfDay(String value) {
@@ -426,61 +455,54 @@ final class ScheduleConfig {
         return randomTime(random, MORNING_START_MINUTES, MORNING_END_MINUTES, existing);
     }
 
-    private static String randomTodayEveningDateTime(Random random, Calendar now) {
-        String time = randomTime(
-                random,
-                generatedEveningStartMinutes(now),
-                generatedEveningEndMinutes(now),
-                Collections.<String>emptyList()
+    private static String randomTodayEveningDateTime(
+            Random random,
+            Calendar now,
+            String completedMorning
+    ) {
+        int morningMinutes = minutesOfDay(completedMorning);
+        int currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        int earliestOvertime = Math.max(
+                MIN_OVERTIME_MINUTES,
+                currentMinutes + 1 - morningMinutes - STANDARD_WORKDAY_MINUTES
+        );
+        if (earliestOvertime > MAX_OVERTIME_MINUTES) {
+            return "";
+        }
+        int overtimeRange = MAX_OVERTIME_MINUTES - earliestOvertime + 1;
+        int overtimeMinutes = earliestOvertime + random.nextInt(overtimeRange);
+        String time = formatMinutes(
+                morningMinutes + STANDARD_WORKDAY_MINUTES + overtimeMinutes
         );
         return formatDate(now) + " " + time;
     }
 
-    private String existingValidTodayEvening(Calendar now, String datePrefix) {
+    private String existingValidTodayEvening(
+            String completedMorning,
+            Calendar now,
+            String datePrefix
+    ) {
         for (String dateTime : datedTimes) {
             if (!dateTime.startsWith(datePrefix + " ")) {
                 continue;
             }
             String time = dateTime.substring(11);
-            if (isValidGeneratedTodayEvening(time, now)) {
+            if (isControlledOvertimePair(completedMorning, time)
+                    && parseDateTimeMillis(dateTime) >= now.getTimeInMillis()) {
                 return dateTime;
             }
         }
         return "";
     }
 
-    private static boolean isValidGeneratedTodayEvening(String time, Calendar now) {
-        if (!isValidTime(time)) {
-            return false;
-        }
-        int minutes = minutesOfDay(time);
-        return minutes >= generatedEveningStartMinutes(now)
-                && minutes <= generatedEveningEndMinutes(now);
-    }
-
     static boolean isGeneratedEveningDateTime(String value, Calendar day) {
         if (day == null || !isValidDateTime(value) || !isGeneratedWorkday(day)) {
             return false;
         }
+        int minutes = minutesOfDay(value.substring(11));
         return value.startsWith(formatDate(day) + " ")
-                && isValidGeneratedTodayEvening(value.substring(11), day);
-    }
-
-    private static int generatedEveningStartMinutes(Calendar now) {
-        return isMondayTuesdayOrThursday(now)
-                ? MON_TUE_THU_EVENING_START_MINUTES
-                : WED_FRI_EVENING_START_MINUTES;
-    }
-
-    private static int generatedEveningEndMinutes(Calendar now) {
-        return isMondayTuesdayOrThursday(now)
-                ? MON_TUE_THU_EVENING_END_MINUTES
-                : WED_FRI_EVENING_END_MINUTES;
-    }
-
-    private static boolean isMondayTuesdayOrThursday(Calendar calendar) {
-        int day = calendar.get(Calendar.DAY_OF_WEEK);
-        return day == Calendar.MONDAY || day == Calendar.TUESDAY || day == Calendar.THURSDAY;
+                && minutes >= EARLIEST_GENERATED_EVENING_MINUTES
+                && minutes <= LATEST_GENERATED_EVENING_MINUTES;
     }
 
     private static boolean isGeneratedWorkday(Calendar calendar) {
